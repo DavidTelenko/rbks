@@ -1,18 +1,79 @@
+use std::borrow::Cow;
 use std::time::Instant;
 
 use kewb::Color as CubeColor;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
 use ratatui::Frame;
 
 use crate::cube::{CubeState, Face};
 use crate::scramble::Scramble;
 use crate::timer::{format_time_ms, Timer, TimerPhase};
 
+/// Panel border style for the TUI.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BorderStyle {
+    #[default]
+    Rounded,
+    Plain,
+    Double,
+    Thick,
+}
+
+impl From<BorderStyle> for BorderType {
+    fn from(style: BorderStyle) -> Self {
+        match style {
+            BorderStyle::Rounded => BorderType::Rounded,
+            BorderStyle::Plain => BorderType::Plain,
+            BorderStyle::Double => BorderType::Double,
+            BorderStyle::Thick => BorderType::Thick,
+        }
+    }
+}
+
+/// Foreground and background colors for keycap buttons in the status bar.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ButtonStyle {
+    pub fg: Color,
+    pub bg: Color,
+}
+
+impl ButtonStyle {
+    /// Warm Gruvbox Dark keycap palette (`fg1` `#ebdbb2` on `bg2` `#504945`).
+    pub const fn gruvbox() -> Self {
+        Self {
+            fg: Color::Rgb(235, 219, 178),
+            bg: Color::Rgb(80, 73, 69),
+        }
+    }
+}
+
+impl Default for ButtonStyle {
+    fn default() -> Self {
+        Self::gruvbox()
+    }
+}
+
+/// Rendering options exposed as an API for future configuration support.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UiOptions {
+    pub border_style: BorderStyle,
+    pub button_style: ButtonStyle,
+}
+
 /// Renders the entire full-screen csTimer-inspired TUI.
-pub fn draw(frame: &mut Frame, timer: &Timer, scramble: &Scramble, now: Instant) {
+pub fn draw(
+    frame: &mut Frame,
+    timer: &Timer,
+    scramble: &Scramble,
+    now: Instant,
+    options: &UiOptions,
+) {
     let area = frame.area();
 
     // Distraction-free mode while solving (just like csTimer's `ui.setAutoShow`).
@@ -30,27 +91,41 @@ pub fn draw(frame: &mut Frame, timer: &Timer, scramble: &Scramble, now: Instant)
         ])
         .split(area);
 
-    render_scramble_bar(frame, root[0], scramble);
-    render_workspace(frame, root[1], timer, scramble, now);
-    render_status_bar(frame, root[2], timer);
+    render_scramble_bar(frame, root[0], scramble, options);
+    render_workspace(frame, root[1], timer, scramble, now, options);
+    render_status_bar(frame, root[2], timer, options);
 }
 
-fn render_scramble_bar(frame: &mut Frame, area: Rect, scramble: &Scramble) {
+fn panel_block<'a>(
+    title: impl Into<Cow<'a, str>>,
+    title_color: Color,
+    border_style: BorderStyle,
+) -> Block<'a> {
+    Block::default()
+        .title(Span::styled(
+            title.into(),
+            Style::default()
+                .fg(title_color)
+                .add_modifier(Modifier::BOLD),
+        ))
+        .borders(Borders::ALL)
+        .border_type(border_style.into())
+        .border_style(Style::default().fg(Color::DarkGray))
+}
+
+fn render_scramble_bar(
+    frame: &mut Frame,
+    area: Rect,
+    scramble: &Scramble,
+    options: &UiOptions,
+) {
     let title = if scramble.is_random_state {
         " 3x3x3 WCA Random-State Scramble "
     } else {
         " 3x3x3 Scramble (warming up Kociemba solver...) "
     };
 
-    let block = Block::default()
-        .title(Span::styled(
-            title,
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        ))
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::DarkGray));
+    let block = panel_block(title, Color::Cyan, options.border_style);
 
     let text = Paragraph::new(Line::from(Span::styled(
         scramble.text.as_str(),
@@ -71,6 +146,7 @@ fn render_workspace(
     timer: &Timer,
     scramble: &Scramble,
     now: Instant,
+    options: &UiOptions,
 ) {
     // Compact layout with cube preview on the left, timer centered, and statistics on the right.
     if area.width >= 90 {
@@ -83,9 +159,9 @@ fn render_workspace(
             ])
             .split(area);
 
-        render_cube_panel(frame, cols[0], &scramble.cube);
+        render_cube_panel(frame, cols[0], &scramble.cube, options);
         render_timer_center(frame, cols[1], timer, now, false);
-        render_session_panel(frame, cols[2], timer);
+        render_session_panel(frame, cols[2], timer, options);
     } else if area.width >= 60 {
         let cols = Layout::default()
             .direction(Direction::Horizontal)
@@ -101,8 +177,8 @@ fn render_workspace(
             .split(cols[0]);
 
         render_timer_center(frame, left_rows[0], timer, now, false);
-        render_cube_panel(frame, left_rows[1], &scramble.cube);
-        render_session_panel(frame, cols[1], timer);
+        render_cube_panel(frame, left_rows[1], &scramble.cube, options);
+        render_session_panel(frame, cols[1], timer, options);
     } else {
         // Very narrow terminal: stack timer above cube net.
         let rows = Layout::default()
@@ -111,20 +187,16 @@ fn render_workspace(
             .split(area);
 
         render_timer_center(frame, rows[0], timer, now, false);
-        render_cube_panel(frame, rows[1], &scramble.cube);
+        render_cube_panel(frame, rows[1], &scramble.cube, options);
     }
 }
 
-fn render_session_panel(frame: &mut Frame, area: Rect, timer: &Timer) {
-    let block = Block::default()
-        .title(Span::styled(
-            format!(" Session ({}) ", timer.solves.len()),
-            Style::default()
-                .fg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        ))
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::DarkGray));
+fn render_session_panel(frame: &mut Frame, area: Rect, timer: &Timer, options: &UiOptions) {
+    let block = panel_block(
+        format!(" Session ({}) ", timer.solves.len()),
+        Color::Yellow,
+        options.border_style,
+    );
 
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -266,16 +338,8 @@ fn render_timer_center(frame: &mut Frame, area: Rect, timer: &Timer, now: Instan
 ///
 /// WCA standard color scheme (`colcube` in `image.js`):
 /// U = White, R = Red, F = Green, D = Yellow, L = Orange, B = Blue.
-fn render_cube_panel(frame: &mut Frame, area: Rect, cube: &CubeState) {
-    let block = Block::default()
-        .title(Span::styled(
-            " Scramble Preview ",
-            Style::default()
-                .fg(Color::Magenta)
-                .add_modifier(Modifier::BOLD),
-        ))
-        .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::DarkGray));
+fn render_cube_panel(frame: &mut Frame, area: Rect, cube: &CubeState, options: &UiOptions) {
+    let block = panel_block(" Scramble Preview ", Color::Magenta, options.border_style);
 
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -370,22 +434,23 @@ fn sticker_to_rgb(color: CubeColor) -> Color {
     }
 }
 
-fn render_status_bar(frame: &mut Frame, area: Rect, timer: &Timer) {
+fn render_status_bar(frame: &mut Frame, area: Rect, timer: &Timer, options: &UiOptions) {
     let freeze_label = format!("{}ms", timer.freeze_ms());
+    let btn = options.button_style;
     let spans = vec![
-        key_span(" Space "),
+        key_span(" Space ", btn),
         Span::raw("Timer  "),
-        key_span(" n "),
+        key_span(" n ", btn),
         Span::raw("New Scramble  "),
-        key_span(" 2 "),
+        key_span(" 2 ", btn),
         Span::raw("+2  "),
-        key_span(" d "),
+        key_span(" d ", btn),
         Span::raw("DNF  "),
-        key_span(" x "),
+        key_span(" x ", btn),
         Span::raw("Del  "),
-        key_span(" f "),
+        key_span(" f ", btn),
         Span::raw(format!("Freeze:{freeze_label}  ")),
-        key_span(" q "),
+        key_span(" q ", btn),
         Span::raw("Quit"),
     ];
 
@@ -395,12 +460,12 @@ fn render_status_bar(frame: &mut Frame, area: Rect, timer: &Timer) {
     frame.render_widget(bar, area);
 }
 
-fn key_span(label: &'static str) -> Span<'static> {
+fn key_span(label: &'static str, style: ButtonStyle) -> Span<'static> {
     Span::styled(
         label,
         Style::default()
-            .fg(Color::Rgb(15, 15, 20))
-            .bg(Color::Rgb(220, 225, 235))
+            .fg(style.fg)
+            .bg(style.bg)
             .add_modifier(Modifier::BOLD),
     )
 }
@@ -446,5 +511,78 @@ fn big_glyph(ch: char) -> [&'static str; 5] {
         'N' => ["█   █", "██  █", "█ █ █", "█  ██", "█   █"],
         'F' => ["█████", "█    ", "████ ", "█    ", "█    "],
         _ => ["   ", "   ", "   ", "   ", "   "],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+
+    fn sample_scramble() -> Scramble {
+        Scramble {
+            text: "R U R' U'".to_string(),
+            cube: CubeState::solved(),
+            is_random_state: true,
+        }
+    }
+
+    #[test]
+    fn default_ui_options_use_rounded_and_gruvbox_buttons() {
+        let opts = UiOptions::default();
+        assert_eq!(opts.border_style, BorderStyle::Rounded);
+        assert_eq!(opts.button_style, ButtonStyle::gruvbox());
+        assert_eq!(opts.button_style.bg, Color::Rgb(80, 73, 69));
+        assert_eq!(opts.button_style.fg, Color::Rgb(235, 219, 178));
+    }
+
+    #[test]
+    fn draw_respects_border_style_and_button_style() {
+        let timer = Timer::new();
+        let scramble = sample_scramble();
+        let now = Instant::now();
+
+        // Default options: rounded borders and Gruvbox keycaps
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let default_opts = UiOptions::default();
+        terminal
+            .draw(|frame| draw(frame, &timer, &scramble, now, &default_opts))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+
+        // Top-left and top-right corners of the scramble bar should be rounded
+        assert_eq!(buf[(0, 0)].symbol(), "╭");
+        assert_eq!(buf[(99, 0)].symbol(), "╮");
+        assert_eq!(buf[(0, 2)].symbol(), "╰");
+        assert_eq!(buf[(99, 2)].symbol(), "╯");
+
+        // Status bar (row 29) should contain keycap cells with Gruvbox button background & foreground
+        let has_gruvbox_button = (0..100).any(|x| {
+            let cell = &buf[(x, 29)];
+            cell.bg == ButtonStyle::gruvbox().bg && cell.fg == ButtonStyle::gruvbox().fg
+        });
+        assert!(has_gruvbox_button, "expected Gruvbox-styled keycap button in status bar");
+
+        // Custom options: Plain borders and custom button color
+        let custom_opts = UiOptions {
+            border_style: BorderStyle::Plain,
+            button_style: ButtonStyle {
+                fg: Color::Black,
+                bg: Color::Yellow,
+            },
+        };
+        terminal
+            .draw(|frame| draw(frame, &timer, &scramble, now, &custom_opts))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        assert_eq!(buf[(0, 0)].symbol(), "┌");
+        assert_eq!(buf[(99, 0)].symbol(), "┐");
+        let has_custom_button = (0..100).any(|x| {
+            let cell = &buf[(x, 29)];
+            cell.bg == Color::Yellow && cell.fg == Color::Black
+        });
+        assert!(has_custom_button, "expected custom-styled keycap button in status bar");
     }
 }

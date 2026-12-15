@@ -82,6 +82,7 @@ fn main() -> io::Result<()> {
         .and_then(|p| history::load_from(p).ok())
         .unwrap_or_default();
     let mut timer = Timer::with_solves(initial_solves);
+    let ui_options = ui::UiOptions::default();
     let mut initial_upgrade_pending = true;
 
     loop {
@@ -101,7 +102,7 @@ fn main() -> io::Result<()> {
             }
         }
 
-        terminal.draw(|frame| ui::draw(frame, &timer, &current_scramble, now))?;
+        terminal.draw(|frame| ui::draw(frame, &timer, &current_scramble, now, &ui_options))?;
 
         if event::poll(Duration::from_millis(10))? {
             if let Event::Key(key) = event::read()? {
