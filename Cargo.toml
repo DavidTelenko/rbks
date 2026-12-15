@@ -1,0 +1,13 @@
+[package]
+name = "rbks"
+version = "0.1.0"
+edition = "2024"
+description = "Terminal Rubik's Cube timer and scramble manager inspired by csTimer"
+
+[dependencies]
+crossterm = "0.29"
+kewb = "0.4"
+rand = "0.9"
+ratatui = "0.30"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
