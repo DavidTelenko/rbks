@@ -434,25 +434,29 @@ fn sticker_to_rgb(color: CubeColor) -> Color {
     }
 }
 
+const PILL_LEFT: &str = "\u{e0b6}"; // 
+const PILL_RIGHT: &str = "\u{e0b4}"; // 
+
 fn render_status_bar(frame: &mut Frame, area: Rect, timer: &Timer, options: &UiOptions) {
-    let freeze_label = format!("{}ms", timer.freeze_ms());
-    let btn = options.button_style;
-    let spans = vec![
-        key_span(" Space ", btn),
-        Span::raw("Timer  "),
-        key_span(" n ", btn),
-        Span::raw("New Scramble  "),
-        key_span(" 2 ", btn),
-        Span::raw("+2  "),
-        key_span(" d ", btn),
-        Span::raw("DNF  "),
-        key_span(" x ", btn),
-        Span::raw("Del  "),
-        key_span(" f ", btn),
-        Span::raw(format!("Freeze:{freeze_label}  ")),
-        key_span(" q ", btn),
-        Span::raw("Quit"),
+    let freeze_action = format!("Freeze:{}ms", timer.freeze_ms());
+    let items = [
+        ("Space", "Timer"),
+        ("n", "New Scramble"),
+        ("2", "+2"),
+        ("d", "DNF"),
+        ("x", "Del"),
+        ("f", freeze_action.as_str()),
+        ("q", "Quit"),
     ];
+
+    let btn = options.button_style;
+    let mut spans = Vec::with_capacity(items.len() * 6);
+    for (idx, (key, action)) in items.into_iter().enumerate() {
+        if idx > 0 {
+            spans.push(Span::raw("  "));
+        }
+        push_keybind(&mut spans, key, action, btn);
+    }
 
     let bar = Paragraph::new(Line::from(spans))
         .alignment(Alignment::Center)
@@ -460,14 +464,23 @@ fn render_status_bar(frame: &mut Frame, area: Rect, timer: &Timer, options: &UiO
     frame.render_widget(bar, area);
 }
 
-fn key_span(label: &'static str, style: ButtonStyle) -> Span<'static> {
-    Span::styled(
-        label,
-        Style::default()
-            .fg(style.fg)
-            .bg(style.bg)
-            .add_modifier(Modifier::BOLD),
-    )
+fn push_keybind<'a>(
+    spans: &mut Vec<Span<'a>>,
+    key: &'a str,
+    action: &'a str,
+    style: ButtonStyle,
+) {
+    let cap_style = Style::default().fg(style.bg);
+    let body_style = Style::default()
+        .fg(style.fg)
+        .bg(style.bg)
+        .add_modifier(Modifier::BOLD);
+
+    spans.push(Span::styled(PILL_LEFT, cap_style));
+    spans.push(Span::styled(key, body_style));
+    spans.push(Span::styled(PILL_RIGHT, cap_style));
+    spans.push(Span::raw(" "));
+    spans.push(Span::raw(action));
 }
 
 /// Renders large 5-row Unicode block glyphs for timer readouts (`0-9`, `.`, `:`, `+`, `D`, `N`, `F`).
@@ -584,5 +597,51 @@ mod tests {
             cell.bg == Color::Yellow && cell.fg == Color::Black
         });
         assert!(has_custom_button, "expected custom-styled keycap button in status bar");
+    }
+
+    #[test]
+    fn status_bar_buttons_are_rounded_pills_with_space_before_action() {
+        let timer = Timer::new();
+        let scramble = sample_scramble();
+        let now = Instant::now();
+        let opts = UiOptions::default();
+
+        let backend = TestBackend::new(100, 30);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| draw(frame, &timer, &scramble, now, &opts))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+
+        let row: String = (0..100).map(|x| buf[(x, 29)].symbol()).collect();
+        let expected = format!(
+            "{l}Space{r} Timer  {l}n{r} New Scramble  {l}2{r} +2  {l}d{r} DNF  {l}x{r} Del  {l}f{r} Freeze:{}ms  {l}q{r} Quit",
+            timer.freeze_ms(),
+            l = PILL_LEFT,
+            r = PILL_RIGHT,
+        );
+        assert!(
+            row.contains(&expected),
+            "expected rounded pill buttons with space before actions, got: {row:?}"
+        );
+
+        // Verify left/right pill caps use the button's bg color as fg on default bg.
+        let left_cap_x = (0..100)
+            .find(|&x| buf[(x, 29)].symbol() == PILL_LEFT)
+            .expect("missing left pill cap");
+        let left_cap = &buf[(left_cap_x, 29)];
+        assert_eq!(left_cap.fg, opts.button_style.bg);
+        assert_eq!(left_cap.bg, Color::Reset);
+
+        let right_cap_x = (0..100)
+            .find(|&x| buf[(x, 29)].symbol() == PILL_RIGHT)
+            .expect("missing right pill cap");
+        let right_cap = &buf[(right_cap_x, 29)];
+        assert_eq!(right_cap.fg, opts.button_style.bg);
+        assert_eq!(right_cap.bg, Color::Reset);
+
+        // Cell immediately after the right cap must be the space separating button and action.
+        assert_eq!(buf[(right_cap_x + 1, 29)].symbol(), " ");
+        assert_eq!(buf[(right_cap_x + 1, 29)].bg, Color::Reset);
     }
 }
