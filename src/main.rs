@@ -107,6 +107,7 @@ fn main() -> io::Result<()> {
             if let Event::Key(key) = event::read()? {
                 if handle_key(
                     key,
+                    Instant::now(),
                     &mut timer,
                     &scramble_engine,
                     &mut current_scramble,
@@ -131,13 +132,13 @@ fn persist_history(history_file: &Option<PathBuf>, timer: &Timer) {
 /// Returns `true` if the application should quit.
 fn handle_key(
     key: KeyEvent,
+    now: Instant,
     timer: &mut Timer,
     scramble_engine: &ScrambleEngine,
     current_scramble: &mut scramble::Scramble,
     history_file: &Option<PathBuf>,
     initial_upgrade_pending: &mut bool,
 ) -> bool {
-    let now = Instant::now();
 
     // Always allow Ctrl+C to exit cleanly.
     if key.kind == KeyEventKind::Press
@@ -217,4 +218,70 @@ fn handle_key(
     }
 
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completing_solve_immediately_generates_new_scramble() {
+        let scramble_engine = ScrambleEngine::start();
+        let mut current_scramble = scramble_engine.next_or_fallback();
+        let initial_scramble_text = current_scramble.text.clone();
+        let mut timer = Timer::new();
+        timer.freeze_index = 0; // 0ms freeze for direct start
+        let mut initial_upgrade_pending = true;
+        let history_file = None;
+
+        let t0 = Instant::now();
+        let space_press = KeyEvent::new_with_kind(
+            KeyCode::Char(' '),
+            KeyModifiers::NONE,
+            KeyEventKind::Press,
+        );
+        let space_release = KeyEvent::new_with_kind(
+            KeyCode::Char(' '),
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        );
+
+        // Arm and start timer
+        handle_key(
+            space_press,
+            t0,
+            &mut timer,
+            &scramble_engine,
+            &mut current_scramble,
+            &history_file,
+            &mut initial_upgrade_pending,
+        );
+        handle_key(
+            space_release,
+            t0 + Duration::from_millis(10),
+            &mut timer,
+            &scramble_engine,
+            &mut current_scramble,
+            &history_file,
+            &mut initial_upgrade_pending,
+        );
+        assert!(timer.is_running());
+
+        // Stop timer after 1s -> solve recorded with initial scramble, new scramble generated immediately
+        handle_key(
+            space_press,
+            t0 + Duration::from_secs(1),
+            &mut timer,
+            &scramble_engine,
+            &mut current_scramble,
+            &history_file,
+            &mut initial_upgrade_pending,
+        );
+
+        assert!(!timer.is_running());
+        assert!(!initial_upgrade_pending);
+        assert_eq!(timer.solves.len(), 1);
+        assert_eq!(timer.solves[0].scramble, initial_scramble_text);
+        assert_ne!(current_scramble.text, initial_scramble_text);
+    }
 }

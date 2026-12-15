@@ -1,0 +1,9 @@
+# Requirements
+
+- Add yourself as coauthor to all commits
+- When I say "grill-me" anywhere it means ask me as much questions as necessary to understand the task better.
+- Go methodically from one task to another, don't try to mix and match tasks.
+- Prioritize bug resolution over feature implementation.
+- Ensure that no new bugs are introduced, test and pin behavior.
+- Do not over inflate the codebase, be smart and reuse code, introduce relevant abstractions.
+- When you're done send `notify-send` message with really succint status.

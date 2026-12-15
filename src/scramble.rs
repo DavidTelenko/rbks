@@ -23,7 +23,7 @@ pub struct Scramble {
 ///
 /// Mirrors csTimer's `scramble_333_edit.js` (Kociemba two-phase solver):
 /// - Generates a uniformly random valid 3x3 cubie state
-/// - Solves it with Kociemba's two-phase algorithm (max length 21, min > 3)
+/// - Solves it with Kociemba's two-phase algorithm (max length 23, min > 3)
 /// - Keeps a small buffer of scrambles ready on a background thread so UI
 ///   transitions after a solve are instantaneous.
 pub struct ScrambleEngine {
@@ -83,7 +83,7 @@ fn load_or_build_table() -> DataTable {
 
 fn worker_loop(tx: SyncSender<Scramble>) {
     let table = load_or_build_table();
-    let mut solver = Solver::new(&table, 21, None);
+    let mut solver = Solver::new(&table, 23, None);
 
     loop {
         let scramble = generate_random_state_scramble(&mut solver);
@@ -102,6 +102,7 @@ pub fn generate_random_state_scramble(solver: &mut Solver) -> Scramble {
         if state == solved {
             continue;
         }
+        solver.clear();
         if let Ok(moves) = scramble_from_state(state, solver) {
             // Like csTimer (`while (solution.length <= 3)`), reject trivial scrambles.
             if moves.len() <= 3 {
@@ -197,15 +198,20 @@ mod tests {
     }
 
     #[test]
-    fn random_state_scramble_engine_produces_valid_wca_scrambles() {
+    fn random_state_scramble_engine_produces_valid_distinct_wca_scrambles() {
         let engine = ScrambleEngine::start();
-        // Wait for the background Kociemba solver to emit a true random-state scramble.
-        let scr = engine.rx.recv().expect("solver worker should produce a scramble");
-        assert!(scr.is_random_state);
-        let tokens: Vec<&str> = scr.text.split_whitespace().collect();
-        assert!(tokens.len() > 3 && tokens.len() <= 21, "unexpected length: {}", scr.text);
-        let reparsed = CubeState::from_scramble(&scr.text).unwrap();
-        assert_eq!(reparsed, scr.cube);
-        assert_ne!(scr.cube, CubeState::solved());
+        // Pull multiple consecutive scrambles to ensure the reused Kociemba solver
+        // is properly reset between solves and never repeats stale solutions.
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..4 {
+            let scr = engine.rx.recv().expect("solver worker should produce a scramble");
+            assert!(scr.is_random_state);
+            let tokens: Vec<&str> = scr.text.split_whitespace().collect();
+            assert!(tokens.len() > 3 && tokens.len() <= 23, "unexpected length: {}", scr.text);
+            let reparsed = CubeState::from_scramble(&scr.text).unwrap();
+            assert_eq!(reparsed, scr.cube);
+            assert_ne!(scr.cube, CubeState::solved());
+            assert!(seen.insert(scr.text.clone()), "duplicate scramble generated: {}", scr.text);
+        }
     }
 }
