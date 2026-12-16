@@ -6,4 +6,4 @@
 - Prioritize bug resolution over feature implementation.
 - Ensure that no new bugs are introduced, test and pin behavior.
 - Do not over inflate the codebase, be smart and reuse code, introduce relevant abstractions.
-- When you're done send `notify-send` message with really succint status.
+- When you're done send notification via `notify -i <agent> <summary> [body]` with really succinct status using the current agent's own icon (e.g., `claude` for Claude, `antigravity` for Antigravity, etc.).
