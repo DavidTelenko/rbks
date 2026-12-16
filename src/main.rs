@@ -6,6 +6,7 @@ mod ui;
 
 use std::io::{self, Stdout};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
@@ -14,7 +15,8 @@ use crossterm::event::{
 };
 use crossterm::execute;
 use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
+    disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement, EnterAlternateScreen,
+    LeaveAlternateScreen,
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
@@ -22,8 +24,17 @@ use ratatui::Terminal;
 use crate::scramble::ScrambleEngine;
 use crate::timer::{Timer, TimerPhase};
 
+/// Kitty keyboard protocol flags required to receive `KeyEventKind::Release` for plain-text
+/// keys like Space (`REPORT_ALL_KEYS_AS_ESCAPE_CODES` is required alongside `REPORT_EVENT_TYPES`).
+const KEYBOARD_ENHANCEMENT_FLAGS: KeyboardEnhancementFlags =
+    KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+        .union(KeyboardEnhancementFlags::REPORT_EVENT_TYPES)
+        .union(KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES);
+
+static ENHANCED_KEYBOARD_ACTIVE: AtomicBool = AtomicBool::new(false);
+
 struct TerminalGuard {
-    enhanced_keyboard: bool,
+    supports_key_release: bool,
 }
 
 impl TerminalGuard {
@@ -33,19 +44,34 @@ impl TerminalGuard {
         execute!(stdout, EnterAlternateScreen)?;
 
         // Request key release events on terminals that support the Kitty keyboard protocol.
-        // Windows Console API natively delivers KeyEventKind::Release without this flag.
-        let enhanced_keyboard = execute!(
-            stdout,
-            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::REPORT_EVENT_TYPES)
-        )
-        .is_ok();
+        // Windows Console API natively delivers KeyEventKind::Release without these flags.
+        let enhanced_keyboard = if supports_keyboard_enhancement().unwrap_or(false) {
+            let pushed = execute!(
+                stdout,
+                PushKeyboardEnhancementFlags(KEYBOARD_ENHANCEMENT_FLAGS)
+            )
+            .is_ok();
+            if pushed {
+                ENHANCED_KEYBOARD_ACTIVE.store(true, Ordering::SeqCst);
+            }
+            pushed
+        } else {
+            false
+        };
+
+        let supports_key_release = cfg!(windows) || enhanced_keyboard;
 
         let backend = CrosstermBackend::new(stdout);
         let mut terminal = Terminal::new(backend)?;
         terminal.hide_cursor()?;
         terminal.clear()?;
 
-        Ok((terminal, Self { enhanced_keyboard }))
+        Ok((
+            terminal,
+            Self {
+                supports_key_release,
+            },
+        ))
     }
 }
 
@@ -53,7 +79,7 @@ impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let _ = disable_raw_mode();
         let mut stdout = io::stdout();
-        if self.enhanced_keyboard {
+        if ENHANCED_KEYBOARD_ACTIVE.swap(false, Ordering::SeqCst) {
             let _ = execute!(stdout, PopKeyboardEnhancementFlags);
         }
         let _ = execute!(stdout, LeaveAlternateScreen);
@@ -65,14 +91,17 @@ fn install_panic_hook() {
     std::panic::set_hook(Box::new(move |info| {
         let _ = disable_raw_mode();
         let mut stdout = io::stdout();
-        let _ = execute!(stdout, PopKeyboardEnhancementFlags, LeaveAlternateScreen);
+        if ENHANCED_KEYBOARD_ACTIVE.swap(false, Ordering::SeqCst) {
+            let _ = execute!(stdout, PopKeyboardEnhancementFlags);
+        }
+        let _ = execute!(stdout, LeaveAlternateScreen);
         default_hook(info);
     }));
 }
 
 fn main() -> io::Result<()> {
     install_panic_hook();
-    let (mut terminal, _guard) = TerminalGuard::enter()?;
+    let (mut terminal, guard) = TerminalGuard::enter()?;
 
     let scramble_engine = ScrambleEngine::start();
     let mut current_scramble = scramble_engine.next_or_fallback();
@@ -82,6 +111,7 @@ fn main() -> io::Result<()> {
         .and_then(|p| history::load_from(p).ok())
         .unwrap_or_default();
     let mut timer = Timer::with_solves(initial_solves);
+    timer.supports_key_release = guard.supports_key_release;
     let ui_options = ui::UiOptions::default();
     let mut initial_upgrade_pending = true;
 
@@ -224,6 +254,16 @@ fn handle_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_enhancement_flags_enable_plain_key_release_events() {
+        assert!(KEYBOARD_ENHANCEMENT_FLAGS.contains(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES));
+        assert!(KEYBOARD_ENHANCEMENT_FLAGS.contains(KeyboardEnhancementFlags::REPORT_EVENT_TYPES));
+        assert!(
+            KEYBOARD_ENHANCEMENT_FLAGS
+                .contains(KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES)
+        );
+    }
 
     #[test]
     fn completing_solve_immediately_generates_new_scramble() {

@@ -10,6 +10,12 @@ pub const FREEZE_PRESETS_MS: [u64; 4] = [0, 300, 550, 1000];
 const STOP_DEBOUNCE: Duration = Duration::from_millis(200);
 /// Cooldown after stopping before Space can arm the next solve (`timer.js`: 500ms).
 const RESTART_COOLDOWN: Duration = Duration::from_millis(500);
+/// Fallback mode (no key-release events): max wait for the first OS key-repeat before
+/// assuming a Space tap was released early.
+const INITIAL_REPEAT_TIMEOUT: Duration = Duration::from_millis(750);
+/// Fallback mode (no key-release events): gap after the last Space key-repeat event
+/// before treating Space as released.
+const REPEAT_RELEASE_TIMEOUT: Duration = Duration::from_millis(120);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -71,11 +77,14 @@ pub struct SolveCompleted {
 pub struct Timer {
     pub phase: TimerPhase,
     pub freeze_index: usize,
+    pub supports_key_release: bool,
     pub last_display_ms: u64,
     pub last_penalty: Penalty,
     pub solves: Vec<Solve>,
     last_start: Option<Instant>,
     last_stop: Option<Instant>,
+    last_space_event: Option<Instant>,
+    saw_space_repeat: bool,
 }
 
 impl Default for Timer {
@@ -97,11 +106,14 @@ impl Timer {
         Self {
             phase: TimerPhase::Idle,
             freeze_index: 1, // 300ms default, matching csTimer's default `preTime`
+            supports_key_release: true,
             last_display_ms,
             last_penalty,
             solves,
             last_start: None,
             last_stop: None,
+            last_space_event: None,
+            saw_space_repeat: false,
         }
     }
 
@@ -121,31 +133,83 @@ impl Timer {
         matches!(self.phase, TimerPhase::Running { .. })
     }
 
-    /// Periodic tick to promote `Holding` -> `Ready` once freeze time elapses.
+    /// Periodic tick to promote `Holding` -> `Ready` once freeze time elapses,
+    /// and (when the terminal lacks native key-release events) infer Space release
+    /// from the absence of OS key-repeat events.
     pub fn tick(&mut self, now: Instant) {
-        if let TimerPhase::Holding { since } = self.phase {
-            if now.saturating_duration_since(since) >= self.freeze_duration() {
+        if self.supports_key_release {
+            if let TimerPhase::Holding { since } = self.phase
+                && now.saturating_duration_since(since) >= self.freeze_duration()
+            {
                 self.phase = TimerPhase::Ready;
             }
+            return;
+        }
+
+        match self.phase {
+            TimerPhase::Holding { since } => {
+                if self.saw_space_repeat {
+                    if let Some(last) = self.last_space_event
+                        && now.saturating_duration_since(last) >= REPEAT_RELEASE_TIMEOUT
+                    {
+                        self.phase = TimerPhase::Idle;
+                    } else if now.saturating_duration_since(since) >= self.freeze_duration() {
+                        self.phase = TimerPhase::Ready;
+                    }
+                } else if now.saturating_duration_since(since) >= INITIAL_REPEAT_TIMEOUT {
+                    self.phase = TimerPhase::Idle;
+                }
+            }
+            TimerPhase::Ready => {
+                if let Some(last) = self.last_space_event
+                    && now.saturating_duration_since(last) >= REPEAT_RELEASE_TIMEOUT
+                {
+                    self.start_running(now);
+                }
+            }
+            _ => {}
         }
     }
 
-    /// Handle a Space key press (initial `Press`, not `Repeat`).
+    fn start_running(&mut self, now: Instant) {
+        self.last_start = Some(now);
+        self.last_penalty = Penalty::None;
+        self.phase = TimerPhase::Running { started_at: now };
+    }
+
+    /// Handle a Space key press (initial `Press`, or OS key-repeat `Press` in fallback mode).
     pub fn on_space_down(&mut self, now: Instant, current_scramble: &str) -> Option<SolveCompleted> {
         if matches!(self.phase, TimerPhase::Running { .. }) {
             return self.stop_running(now, true, false, current_scramble);
         }
 
         if self.phase == TimerPhase::Idle {
-            if let Some(stopped) = self.last_stop {
-                if now.saturating_duration_since(stopped) < RESTART_COOLDOWN {
-                    return None;
-                }
+            if let Some(stopped) = self.last_stop
+                && now.saturating_duration_since(stopped) < RESTART_COOLDOWN
+            {
+                return None;
             }
-            if self.freeze_ms() == 0 {
+            if self.supports_key_release && self.freeze_ms() == 0 {
                 self.phase = TimerPhase::Ready;
             } else {
+                self.last_space_event = Some(now);
+                self.saw_space_repeat = false;
                 self.phase = TimerPhase::Holding { since: now };
+            }
+            return None;
+        }
+
+        // In terminals without native key-release events, OS key-repeat arrives as Press events
+        // while Space is held down. Use them to confirm the hold and keep Ready alive until release.
+        if !self.supports_key_release
+            && matches!(self.phase, TimerPhase::Holding { .. } | TimerPhase::Ready)
+        {
+            self.last_space_event = Some(now);
+            self.saw_space_repeat = true;
+            if let TimerPhase::Holding { since } = self.phase
+                && now.saturating_duration_since(since) >= self.freeze_duration()
+            {
+                self.phase = TimerPhase::Ready;
             }
         }
         None
@@ -153,11 +217,10 @@ impl Timer {
 
     /// Handle a Space key release (`KeyEventKind::Release`).
     pub fn on_space_up(&mut self, now: Instant) {
+        self.tick(now);
         match self.phase {
             TimerPhase::Ready => {
-                self.last_start = Some(now);
-                self.last_penalty = Penalty::None;
-                self.phase = TimerPhase::Running { started_at: now };
+                self.start_running(now);
             }
             TimerPhase::Holding { .. } => {
                 // Released too early — cancel and return to Idle.
@@ -211,7 +274,7 @@ impl Timer {
         self.last_stop = Some(now);
         self.last_display_ms = elapsed_ms;
         self.last_penalty = penalty;
-        self.phase = if is_space {
+        self.phase = if is_space && self.supports_key_release {
             TimerPhase::StoppedHoldingSpace
         } else {
             TimerPhase::Idle
@@ -428,6 +491,86 @@ mod tests {
         // Two DNFs -> Ao5 is DNF
         timer.solves[3].penalty = Penalty::Dnf;
         assert_eq!(timer.current_ao(5), Some(None));
+    }
+
+    #[test]
+    fn release_after_freeze_without_intermediate_tick_starts_timer() {
+        let mut timer = Timer::new();
+        let t0 = Instant::now();
+        timer.on_space_down(t0, "R");
+        assert!(matches!(timer.phase, TimerPhase::Holding { .. }));
+
+        // Release after 300ms freeze without a prior tick() call -> should still start.
+        timer.on_space_up(t0 + Duration::from_millis(305));
+        assert!(timer.is_running());
+    }
+
+    #[test]
+    fn without_key_release_support_hold_prepare_release_starts_and_any_key_stops() {
+        let mut timer = Timer::new();
+        timer.supports_key_release = false;
+        let t0 = Instant::now();
+
+        // Press Space -> Holding (preparing)
+        assert!(timer.on_space_down(t0, "R U R'").is_none());
+        assert!(matches!(timer.phase, TimerPhase::Holding { .. }));
+
+        // At 300ms (before first OS key-repeat) -> still Holding
+        timer.tick(t0 + Duration::from_millis(300));
+        assert!(matches!(timer.phase, TimerPhase::Holding { .. }));
+
+        // OS key-repeat arrives at 500ms (>= 300ms freeze) -> Ready
+        let t_rep1 = t0 + Duration::from_millis(500);
+        timer.on_space_down(t_rep1, "R U R'");
+        assert_eq!(timer.phase, TimerPhase::Ready);
+
+        // Continued repeats keep it Ready while held
+        let t_rep2 = t_rep1 + Duration::from_millis(30);
+        timer.on_space_down(t_rep2, "R U R'");
+        timer.tick(t_rep2 + Duration::from_millis(50));
+        assert_eq!(timer.phase, TimerPhase::Ready);
+
+        // User releases Space -> repeats stop -> after REPEAT_RELEASE_TIMEOUT, timer starts
+        let t_start = t_rep2 + REPEAT_RELEASE_TIMEOUT;
+        timer.tick(t_start);
+        assert!(timer.is_running());
+
+        // Smash any key after STOP_DEBOUNCE -> stops immediately and returns to Idle
+        let t_stop = t_start + Duration::from_millis(500);
+        let done = timer.on_other_key_down(t_stop, false, "R U R'").unwrap();
+        assert_eq!(done.raw_ms, 500);
+        assert_eq!(timer.phase, TimerPhase::Idle);
+    }
+
+    #[test]
+    fn without_key_release_support_brief_tap_cancels_back_to_idle() {
+        let mut timer = Timer::new();
+        timer.supports_key_release = false;
+        let t0 = Instant::now();
+
+        // Brief Space tap with no OS repeats -> cancels back to Idle after INITIAL_REPEAT_TIMEOUT
+        timer.on_space_down(t0, "R");
+        assert!(matches!(timer.phase, TimerPhase::Holding { .. }));
+        timer.tick(t0 + INITIAL_REPEAT_TIMEOUT);
+        assert_eq!(timer.phase, TimerPhase::Idle);
+    }
+
+    #[test]
+    fn without_key_release_support_early_release_during_long_freeze_cancels() {
+        let mut timer = Timer::new();
+        timer.supports_key_release = false;
+        timer.freeze_index = 3; // 1000ms freeze
+        let t0 = Instant::now();
+
+        timer.on_space_down(t0, "R");
+        // OS repeat arrives at 500ms, still below 1000ms freeze -> stays Holding
+        let t_rep = t0 + Duration::from_millis(500);
+        timer.on_space_down(t_rep, "R");
+        assert!(matches!(timer.phase, TimerPhase::Holding { .. }));
+
+        // User releases before 1000ms -> after REPEAT_RELEASE_TIMEOUT, cancels to Idle
+        timer.tick(t_rep + REPEAT_RELEASE_TIMEOUT);
+        assert_eq!(timer.phase, TimerPhase::Idle);
     }
 
     #[test]

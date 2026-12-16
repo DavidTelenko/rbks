@@ -6,4 +6,11 @@
 - Prioritize bug resolution over feature implementation.
 - Ensure that no new bugs are introduced, test and pin behavior.
 - Do not over inflate the codebase, be smart and reuse code, introduce relevant abstractions.
-- When you're done send notification via `notify -i <agent> <summary> [body]` with really succinct status using the current agent's own icon (e.g., `claude` for Claude, `antigravity` for Antigravity, etc.).
+- Treat warnings as errors
+
+## When you're done
+
+- Move item that is done from TODO into HISTORY (do this only when relevant).
+- Run `cargo install --path .`.
+- Commit the change.
+- Send notification via `notify -i <agent> <summary> [body]` with really succinct status using the current agent's own icon (e.g., `claude` for Claude, `antigravity` for Antigravity, etc.).
