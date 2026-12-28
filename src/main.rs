@@ -15,11 +15,11 @@ use crossterm::event::{
 };
 use crossterm::execute;
 use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, supports_keyboard_enhancement, EnterAlternateScreen,
-    LeaveAlternateScreen,
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    supports_keyboard_enhancement,
 };
-use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
 
 use crate::scramble::ScrambleEngine;
 use crate::timer::{Timer, TimerPhase};
@@ -125,29 +125,27 @@ fn main() -> io::Result<()> {
         if initial_upgrade_pending
             && !current_scramble.is_random_state
             && timer.phase == TimerPhase::Idle
+            && let Some(wca_scramble) = scramble_engine.try_next()
         {
-            if let Some(wca_scramble) = scramble_engine.try_next() {
-                current_scramble = wca_scramble;
-                initial_upgrade_pending = false;
-            }
+            current_scramble = wca_scramble;
+            initial_upgrade_pending = false;
         }
 
         terminal.draw(|frame| ui::draw(frame, &timer, &current_scramble, now, &ui_options))?;
 
-        if event::poll(Duration::from_millis(10))? {
-            if let Event::Key(key) = event::read()? {
-                if handle_key(
-                    key,
-                    Instant::now(),
-                    &mut timer,
-                    &scramble_engine,
-                    &mut current_scramble,
-                    &history_file,
-                    &mut initial_upgrade_pending,
-                ) {
-                    break;
-                }
-            }
+        if event::poll(Duration::from_millis(10))?
+            && let Event::Key(key) = event::read()?
+            && handle_key(
+                key,
+                Instant::now(),
+                &mut timer,
+                &scramble_engine,
+                &mut current_scramble,
+                &history_file,
+                &mut initial_upgrade_pending,
+            )
+        {
+            break;
         }
     }
 
@@ -170,7 +168,6 @@ fn handle_key(
     history_file: &Option<PathBuf>,
     initial_upgrade_pending: &mut bool,
 ) -> bool {
-
     // Always allow Ctrl+C to exit cleanly.
     if key.kind == KeyEventKind::Press
         && key.code == KeyCode::Char('c')
@@ -257,7 +254,10 @@ mod tests {
 
     #[test]
     fn keyboard_enhancement_flags_enable_plain_key_release_events() {
-        assert!(KEYBOARD_ENHANCEMENT_FLAGS.contains(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES));
+        assert!(
+            KEYBOARD_ENHANCEMENT_FLAGS
+                .contains(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        );
         assert!(KEYBOARD_ENHANCEMENT_FLAGS.contains(KeyboardEnhancementFlags::REPORT_EVENT_TYPES));
         assert!(
             KEYBOARD_ENHANCEMENT_FLAGS
@@ -276,11 +276,8 @@ mod tests {
         let history_file = None;
 
         let t0 = Instant::now();
-        let space_press = KeyEvent::new_with_kind(
-            KeyCode::Char(' '),
-            KeyModifiers::NONE,
-            KeyEventKind::Press,
-        );
+        let space_press =
+            KeyEvent::new_with_kind(KeyCode::Char(' '), KeyModifiers::NONE, KeyEventKind::Press);
         let space_release = KeyEvent::new_with_kind(
             KeyCode::Char(' '),
             KeyModifiers::NONE,

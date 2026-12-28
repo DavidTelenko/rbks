@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::timer::{format_time_ms, Penalty, Solve};
+use crate::timer::{Penalty, Solve, format_time_ms};
 
 #[derive(Debug, Serialize, Deserialize)]
 struct StoredSolve {
@@ -80,8 +80,7 @@ pub fn save_to(path: &Path, solves: &[Solve]) -> io::Result<()> {
         })
         .collect();
 
-    let json = serde_json::to_string_pretty(&stored)
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+    let json = serde_json::to_string_pretty(&stored).map_err(io::Error::other)?;
     fs::write(path, format!("{json}\n"))
 }
 

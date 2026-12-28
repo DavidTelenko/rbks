@@ -2,15 +2,15 @@ use std::borrow::Cow;
 use std::time::Instant;
 
 use kewb::Color as CubeColor;
+use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
-use ratatui::Frame;
 
 use crate::cube::{CubeState, Face};
 use crate::scramble::Scramble;
-use crate::timer::{format_time_ms, Timer, TimerPhase};
+use crate::timer::{Timer, TimerPhase, format_time_ms};
 
 /// Panel border style for the TUI.
 #[allow(dead_code)]
@@ -113,12 +113,7 @@ fn panel_block<'a>(
         .border_style(Style::default().fg(Color::DarkGray))
 }
 
-fn render_scramble_bar(
-    frame: &mut Frame,
-    area: Rect,
-    scramble: &Scramble,
-    options: &UiOptions,
-) {
+fn render_scramble_bar(frame: &mut Frame, area: Rect, scramble: &Scramble, options: &UiOptions) {
     let title = if scramble.is_random_state {
         " 3x3x3 WCA Random-State Scramble "
     } else {
@@ -246,7 +241,10 @@ fn render_session_panel(frame: &mut Frame, area: Rect, timer: &Timer, options: &
 fn stat_line<'a>(label: &'a str, val: &'a str, color: Color) -> Line<'a> {
     Line::from(vec![
         Span::styled(label, Style::default().fg(Color::Gray)),
-        Span::styled(val.to_string(), Style::default().fg(color).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            val.to_string(),
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
+        ),
     ])
 }
 
@@ -357,10 +355,7 @@ fn render_cube_panel(frame: &mut Frame, area: Rect, cube: &CubeState, options: &
         ])
         .split(inner);
 
-    frame.render_widget(
-        Paragraph::new(net_lines).alignment(Alignment::Center),
-        v[1],
-    );
+    frame.render_widget(Paragraph::new(net_lines).alignment(Alignment::Center), v[1]);
 }
 
 fn build_cube_net_lines(cube: &CubeState) -> Vec<Line<'static>> {
@@ -464,12 +459,7 @@ fn render_status_bar(frame: &mut Frame, area: Rect, timer: &Timer, options: &UiO
     frame.render_widget(bar, area);
 }
 
-fn push_keybind<'a>(
-    spans: &mut Vec<Span<'a>>,
-    key: &'a str,
-    action: &'a str,
-    style: ButtonStyle,
-) {
+fn push_keybind<'a>(spans: &mut Vec<Span<'a>>, key: &'a str, action: &'a str, style: ButtonStyle) {
     let cap_style = Style::default().fg(style.bg);
     let body_style = Style::default()
         .fg(style.fg)
@@ -530,8 +520,8 @@ fn big_glyph(ch: char) -> [&'static str; 5] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::backend::TestBackend;
     use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
 
     fn sample_scramble() -> Scramble {
         Scramble {
@@ -576,7 +566,10 @@ mod tests {
             let cell = &buf[(x, 29)];
             cell.bg == ButtonStyle::gruvbox().bg && cell.fg == ButtonStyle::gruvbox().fg
         });
-        assert!(has_gruvbox_button, "expected Gruvbox-styled keycap button in status bar");
+        assert!(
+            has_gruvbox_button,
+            "expected Gruvbox-styled keycap button in status bar"
+        );
 
         // Custom options: Plain borders and custom button color
         let custom_opts = UiOptions {
@@ -596,7 +589,10 @@ mod tests {
             let cell = &buf[(x, 29)];
             cell.bg == Color::Yellow && cell.fg == Color::Black
         });
-        assert!(has_custom_button, "expected custom-styled keycap button in status bar");
+        assert!(
+            has_custom_button,
+            "expected custom-styled keycap button in status bar"
+        );
     }
 
     #[test]

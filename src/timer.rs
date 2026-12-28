@@ -178,7 +178,11 @@ impl Timer {
     }
 
     /// Handle a Space key press (initial `Press`, or OS key-repeat `Press` in fallback mode).
-    pub fn on_space_down(&mut self, now: Instant, current_scramble: &str) -> Option<SolveCompleted> {
+    pub fn on_space_down(
+        &mut self,
+        now: Instant,
+        current_scramble: &str,
+    ) -> Option<SolveCompleted> {
         if matches!(self.phase, TimerPhase::Running { .. }) {
             return self.stop_running(now, true, false, current_scramble);
         }
@@ -262,10 +266,10 @@ impl Timer {
         let TimerPhase::Running { started_at } = self.phase else {
             return None;
         };
-        if let Some(last_start) = self.last_start {
-            if now.saturating_duration_since(last_start) < STOP_DEBOUNCE {
-                return None;
-            }
+        if let Some(last_start) = self.last_start
+            && now.saturating_duration_since(last_start) < STOP_DEBOUNCE
+        {
+            return None;
         }
 
         let elapsed_ms = now.saturating_duration_since(started_at).as_millis() as u64;
@@ -486,7 +490,10 @@ mod tests {
 
         // Replace one with DNF -> drops 10_000 and DNF -> (11 + 12 + 15) / 3
         timer.solves[4].penalty = Penalty::Dnf;
-        assert_eq!(timer.current_ao(5), Some(Some((11_000 + 12_000 + 15_000) / 3)));
+        assert_eq!(
+            timer.current_ao(5),
+            Some(Some((11_000 + 12_000 + 15_000) / 3))
+        );
 
         // Two DNFs -> Ao5 is DNF
         timer.solves[3].penalty = Penalty::Dnf;

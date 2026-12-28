@@ -72,10 +72,10 @@ fn load_or_build_table() -> DataTable {
             let _ = std::fs::create_dir_all(parent);
         }
         // Build once and cache for near-instant future startups.
-        if kewb::fs::write_table(&path).is_ok() {
-            if let Ok(table) = kewb::fs::read_table(&path) {
-                return table;
-            }
+        if kewb::fs::write_table(&path).is_ok()
+            && let Ok(table) = kewb::fs::read_table(&path)
+        {
+            return table;
         }
     }
     DataTable::default()
@@ -144,10 +144,11 @@ pub fn generate_fallback_scramble() -> Scramble {
             continue;
         }
         // Prevent opposite-axis commutation redundancy like R L R'
-        if let (Some(last), Some(prev)) = (last_face, prev_face) {
-            if face / 2 == last / 2 && face == prev {
-                continue;
-            }
+        if let (Some(last), Some(prev)) = (last_face, prev_face)
+            && face / 2 == last / 2
+            && face == prev
+        {
+            continue;
         }
         let turn = rng.random_range(0..3);
         moves.push(FACES[face][turn]);
@@ -204,14 +205,25 @@ mod tests {
         // is properly reset between solves and never repeats stale solutions.
         let mut seen = std::collections::HashSet::new();
         for _ in 0..4 {
-            let scr = engine.rx.recv().expect("solver worker should produce a scramble");
+            let scr = engine
+                .rx
+                .recv()
+                .expect("solver worker should produce a scramble");
             assert!(scr.is_random_state);
             let tokens: Vec<&str> = scr.text.split_whitespace().collect();
-            assert!(tokens.len() > 3 && tokens.len() <= 23, "unexpected length: {}", scr.text);
+            assert!(
+                tokens.len() > 3 && tokens.len() <= 23,
+                "unexpected length: {}",
+                scr.text
+            );
             let reparsed = CubeState::from_scramble(&scr.text).unwrap();
             assert_eq!(reparsed, scr.cube);
             assert_ne!(scr.cube, CubeState::solved());
-            assert!(seen.insert(scr.text.clone()), "duplicate scramble generated: {}", scr.text);
+            assert!(
+                seen.insert(scr.text.clone()),
+                "duplicate scramble generated: {}",
+                scr.text
+            );
         }
     }
 }

@@ -54,9 +54,9 @@ impl CubeState {
         let mut faces = [[[Color::U; 3]; 3]; 6];
         for (face_idx, face) in faces.iter_mut().enumerate() {
             let offset = face_idx * 9;
-            for r in 0..3 {
-                for c in 0..3 {
-                    face[r][c] = fc.f[offset + r * 3 + c];
+            for (r, row) in face.iter_mut().enumerate() {
+                for (c, cell) in row.iter_mut().enumerate() {
+                    *cell = fc.f[offset + r * 3 + c];
                 }
             }
         }
